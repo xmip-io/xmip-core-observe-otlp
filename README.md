@@ -1,9 +1,10 @@
 # xmip-core-observe-otlp
 
-OTLP exporter: a node's moods, severities and counted figures as
-OpenTelemetry metrics, sent to an operator's collector over OTLP/HTTP in
-protobuf. A technology of
+OpenTelemetry Protocol (OTLP) exporter: a node's moods, severities and
+counted figures as OpenTelemetry metrics, sent to an operator's collector
+over OTLP on HTTP in Protocol Buffers (protobuf). A technology of
 [xmip-core-observe](https://github.com/xmip-io/xmip-core-observe).
+`xmip-service` links no exporter yet, so no node sends (open problem 25).
 
 ## What is sent
 
@@ -40,9 +41,10 @@ hands it each snapshot it publishes, `Exporter::offer(Arc<Snapshot>)` —
 a lock and a handle, nothing written on the node's thread. The sender
 wakes at once, writes the request and posts it to the collector:
 `transport-http`'s `endpoint::Connections`, on the connection the export
-before it opened, so HTTP/2 where ALPN agrees it,
-HTTP/1.1 otherwise, HTTP/2 over cleartext where `h2c` says the collector
-speaks it, and TLS for `https://` through `xmip-core-library-tls`. The
+before it opened, so HTTP/2 where Application-Layer Protocol Negotiation
+(ALPN) agrees it, HTTP/1.1 otherwise, HTTP/2 over cleartext where `h2c`
+says the collector speaks it, and TLS for `https://` through
+`xmip-core-library-tls`. The
 endpoint is the collector's URL, port 4318 where it names none and
 `/v1/metrics` where it names no path; the body is
 `application/x-protobuf`. An HTTP/2 collector's frames in a span are
@@ -64,7 +66,8 @@ costs the node nothing but the exports it never receives.
 ## Cost
 
 Measured in release, `cargo test --release -- --ignored --nocapture cost`,
-on Windows 11 and on AlmaLinux 10 under WSL, the fastest of 200 runs while
+on Windows 11 and on AlmaLinux 10 under the Windows Subsystem for Linux
+(WSL), the fastest of 200 runs while
 the machine was otherwise quiet (under the estate's own builds every figure
 doubled or trebled): a snapshot of a thousand Receive Locations, each with
 a mood and every count, is 8,000 points and 663 kB.
