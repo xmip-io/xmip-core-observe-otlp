@@ -199,7 +199,10 @@ fn every_figure_reaches_the_collector_by_the_specification_s_field_numbers() {
             "xmip.waiting",
             "xmip.waited_ms",
             "xmip.sync_us",
-            "xmip.room_bytes"
+            "xmip.room_bytes",
+            "xmip.latency_us",
+            "xmip.stored_bytes",
+            "xmip.growth_bytes_per_hour"
         ]
     );
 
