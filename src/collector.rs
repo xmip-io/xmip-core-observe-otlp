@@ -137,7 +137,7 @@ fn metric(bytes: &[u8]) -> Metric {
 fn scope(index: usize) -> String {
     static NODE: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| configure::fixture::test_cluster().node_scope(0));
-    format!("{}/receive/location-{index:04}", *NODE)
+    format!("{}/ReceiveLocation/location-{index:04}", *NODE)
 }
 
 /// `scopes` Receive Locations, each with a mood and a count of every kind.
