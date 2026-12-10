@@ -13,9 +13,9 @@
 //! carries the count of a window still open — the node's counts run from
 //! its start — so the same Streams are in every export after they arrive.
 //! A delta a collector adds to what it holds: a Stream counted once by the
-//! node would be counted again by every export that followed. A cumulative point says what its window
-//! holds; a collector takes the newest, and a window that opens anew is a
-//! reset.
+//! node would be counted again by every export that followed. A cumulative
+//! point says what its window holds; a collector takes the newest, and a
+//! window that opens anew is a reset.
 //!
 //! The field numbers are opentelemetry-proto's, `opentelemetry/proto/`
 //! `collector/metrics/v1/metrics_service.proto`, `metrics/v1/metrics.proto`,

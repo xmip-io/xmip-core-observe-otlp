@@ -15,6 +15,7 @@
 //! being the truer, and the replaced one is counted. A collector that is
 //! slow or gone costs the node nothing but the exports it never receives.
 
+use std::fmt;
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -24,7 +25,7 @@ use net::Endpoint;
 use net::http::Request;
 use observe::Snapshot;
 use transport_http::endpoint::{Connections, Offer};
-use xcore::Clock;
+use xcore::{Clock, Failure};
 
 use crate::metrics::write_request;
 use crate::resource::Resource;
@@ -74,7 +75,7 @@ pub struct Tally {
 
 /// What the node and the sender share: the snapshot waiting to be sent,
 /// and the tally.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Shared {
     waiting: Option<Arc<Snapshot>>,
     closed: bool,
@@ -82,7 +83,7 @@ struct Shared {
 }
 
 /// The shared state and the signal that an export is waiting.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Outbox {
     shared: Mutex<Shared>,
     ready: Condvar,
@@ -96,6 +97,7 @@ impl Outbox {
 }
 
 /// An exporter sending to one collector.
+#[derive(Debug)]
 pub struct Exporter {
     outbox: Arc<Outbox>,
     sender: Option<JoinHandle<()>>,
@@ -144,11 +146,15 @@ impl Exporter {
     pub fn offer(&self, snapshot: Arc<Snapshot>) {
         let mut shared = self.outbox.lock();
         shared.tally.offered += 1;
-        if shared.waiting.replace(snapshot).is_some() {
+        let superseded = shared.waiting.replace(snapshot);
+        if superseded.is_some() {
             shared.tally.superseded += 1;
         }
         drop(shared);
         self.outbox.ready.notify_one();
+        // The last handle to a superseded snapshot frees it here, outside
+        // the lock the sender waits on.
+        drop(superseded);
     }
 
     /// What became of the exports offered so far.
@@ -159,25 +165,30 @@ impl Exporter {
 
     /// Stop the sender once the export it is sending, and one waiting, are
     /// done, and say what became of them all. Waits at most two timeouts.
-    #[must_use]
-    pub fn close(mut self) -> Tally {
-        self.stop();
-        self.tally()
+    ///
+    /// # Errors
+    /// Where the sender panicked: its panic, for the closer to say, never
+    /// dropped unread.
+    pub fn close(mut self) -> std::thread::Result<Tally> {
+        self.signal_closed();
+        if let Some(sender) = self.sender.take() {
+            sender.join()?;
+        }
+        Ok(mem::take(&mut self.outbox.lock().tally))
     }
 
-    fn stop(&mut self) {
+    /// Tell the sender to finish once nothing waits.
+    fn signal_closed(&self) {
         self.outbox.lock().closed = true;
         self.outbox.ready.notify_one();
-        if let Some(sender) = self.sender.take() {
-            // The sender's own panic is not the closer's to raise again.
-            let _ = sender.join();
-        }
     }
 }
 
 impl Drop for Exporter {
+    /// Tell the sender to finish, without waiting on it: it sends what
+    /// waits, within its timeout, and ends. [`Exporter::close`] waits.
     fn drop(&mut self) {
-        self.stop();
+        self.signal_closed();
     }
 }
 
@@ -213,6 +224,8 @@ fn send_until_closed(outbox: &Outbox, target: &Target) {
         drop(snapshot);
         let outcome;
         (outcome, body) = send(target, body);
+        // Said before the lock is taken, so the node never waits on words.
+        let outcome = outcome.map_err(|undelivered| undelivered.to_string());
         let mut shared = outbox.lock();
         match outcome {
             Ok(None) => shared.tally.sent += 1,
@@ -229,8 +242,39 @@ fn send_until_closed(outbox: &Outbox, target: &Target) {
     }
 }
 
+/// Why one export was not delivered, said as the tally's last failure.
+#[derive(Debug)]
+enum Undelivered {
+    /// The collector could not be reached, or the exchange failed.
+    Unreached(Failure),
+    /// The collector answered `status`, a failure, in its `words`.
+    Answered { status: u16, words: String },
+}
+
+impl fmt::Display for Undelivered {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreached(failure) => {
+                write!(formatter, "sending to the collector: {}", failure.message)
+            }
+            Self::Answered { status, words } => {
+                write!(formatter, "the collector answered {status}: {words}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Undelivered {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreached(failure) => Some(failure),
+            Self::Answered { .. } => None,
+        }
+    }
+}
+
 /// Post one export, and hand its buffer back for the next.
-fn send(target: &Target, body: Vec<u8>) -> (Result<Option<Rejected>, String>, Vec<u8>) {
+fn send(target: &Target, body: Vec<u8>) -> (Result<Option<Rejected>, Undelivered>, Vec<u8>) {
     let mut request = Request::new("POST", target.endpoint.path())
         .header("Host", &target.endpoint.authority())
         .header("Content-Type", PROTOBUF);
@@ -243,16 +287,15 @@ fn send(target: &Target, body: Vec<u8>) -> (Result<Option<Rejected>, String>, Ve
     );
     let body = mem::take(&mut request.body);
     let outcome = match answer {
-        Err(failure) => Err(format!("sending to the collector: {}", failure.message)),
+        Err(failure) => Err(Undelivered::Unreached(Failure::from(failure))),
         Ok(answer) if (200..300).contains(&answer.status) => Ok(rejected(&answer.body)),
-        Ok(answer) => Err(format!(
-            "the collector answered {}: {}",
-            answer.status,
-            answer.text().map_or_else(
+        Ok(answer) => Err(Undelivered::Answered {
+            status: answer.status,
+            words: answer.text().map_or_else(
                 |refused| refused.to_string(),
-                |text| text.chars().take(200).collect::<String>()
-            )
-        )),
+                |text| text.chars().take(200).collect::<String>(),
+            ),
+        }),
     };
     (outcome, body)
 }

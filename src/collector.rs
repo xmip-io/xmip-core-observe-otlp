@@ -99,7 +99,10 @@ fn metric(bytes: &[u8]) -> Metric {
     let unit = text(field(bytes, &found, 3, WireType::Len)[0]);
     let gauge = field(bytes, &found, 5, WireType::Len);
     let sum = field(bytes, &found, 7, WireType::Len);
-    let data = gauge.first().or(sum.first()).expect("a gauge or a sum");
+    let data = gauge
+        .first()
+        .or_else(|| sum.first())
+        .expect("a gauge or a sum");
     let data_fields = walk(data);
     if !sum.is_empty() {
         // AGGREGATION_TEMPORALITY_CUMULATIVE is 2; is_monotonic true is 1.
@@ -306,7 +309,7 @@ fn an_export_is_posted_in_http_1_1_to_v1_metrics_as_protobuf() {
         Exporter::start(otlp(format!("http://{address}"), false), &system()).expect("start");
     exporter.offer(Arc::new(snapshot(2)));
     let posted = collector.join().expect("collector");
-    let tally = exporter.close();
+    let tally = exporter.close().expect("the sender should not panic");
 
     assert_eq!(
         (posted.method.as_str(), posted.path.as_str()),
@@ -328,7 +331,7 @@ fn a_collector_speaking_http_2_is_sent_in_http_2() {
     let exporter = Exporter::start(otlp(url, true), &system()).expect("start");
     exporter.offer(Arc::new(snapshot(2)));
     let posted = collector.join().expect("collector");
-    let tally = exporter.close();
+    let tally = exporter.close().expect("the sender should not panic");
 
     assert_eq!(posted.path, "/otlp/v1/metrics", "a path given is kept");
     assert_eq!(read(&posted.body).2[0].points.len(), 2);
@@ -348,7 +351,7 @@ fn a_partial_success_and_an_absent_collector_are_counted_not_raised() {
         Exporter::start(otlp(format!("http://{address}"), false), &system()).expect("start");
     exporter.offer(Arc::new(snapshot(1)));
     collector.join().expect("collector");
-    let tally = exporter.close();
+    let tally = exporter.close().expect("the sender should not panic");
     assert_eq!((tally.sent, tally.rejected_points), (1, 4));
     assert!(tally.last_failure.expect("why").contains("too old"));
 
@@ -357,7 +360,7 @@ fn a_partial_success_and_an_absent_collector_are_counted_not_raised() {
     let exporter =
         Exporter::start(otlp(format!("http://{address}"), false), &system()).expect("start");
     exporter.offer(Arc::new(snapshot(1)));
-    let tally = exporter.close();
+    let tally = exporter.close().expect("the sender should not panic");
     assert_eq!((tally.sent, tally.failed), (0, 1));
     assert!(tally.last_failure.is_some());
 }
@@ -389,7 +392,7 @@ fn a_collector_s_frames_in_a_span_are_counted_on_the_clock_the_exporter_was_star
         let exporter =
             Exporter::start(otlp(format!("http://{address}"), true), &handed).expect("start");
         exporter.offer(Arc::new(snapshot(1)));
-        let tally = exporter.close();
+        let tally = exporter.close().expect("the sender should not panic");
         collector.join().expect("collector");
 
         let sent = u64::from(passed);
@@ -477,5 +480,6 @@ fn cost_of_one_export_of_a_thousand_scopes() {
         "otlp offer: fastest {:?}, median {:?}; change to collector: fastest {:?}, median {:?}",
         offered[0], offered[25], reached[0], reached[25]
     );
-    assert_eq!(exporter.close().sent, 50);
+    let tally = exporter.close().expect("the sender should not panic");
+    assert_eq!(tally.sent, 50);
 }
