@@ -205,7 +205,11 @@ fn every_figure_reaches_the_collector_by_the_specification_s_field_numbers() {
             "xmip.room_bytes",
             "xmip.latency_us",
             "xmip.stored_bytes",
-            "xmip.growth_bytes_per_hour"
+            "xmip.growth_bytes_per_hour",
+            "xmip.retry_attempts",
+            "xmip.retry_successes",
+            "xmip.retry_oldest_ms",
+            "xmip.publisher_started_ns"
         ]
     );
 
