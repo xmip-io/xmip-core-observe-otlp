@@ -39,7 +39,7 @@ pub const DEFAULT_PORT: u16 = 4318;
 pub const METRICS_PATH: &str = "/v1/metrics";
 
 /// The media type of a binary protobuf body, as OTLP/HTTP names it.
-const PROTOBUF: &str = "application/x-protobuf";
+const PROTOBUF: &str = codec::mime::X_PROTOBUF;
 
 /// Where exports go and how.
 #[derive(Clone, Debug)]
@@ -285,8 +285,8 @@ impl std::error::Error for Undelivered {
 /// Post one export, and hand its buffer back for the next.
 fn send(target: &Target, body: Vec<u8>) -> (Result<Option<Rejected>, Undelivered>, Vec<u8>) {
     let mut request = Request::new("POST", target.endpoint.path())
-        .header("Host", &target.endpoint.authority())
-        .header("Content-Type", PROTOBUF);
+        .header(codec::header::HOST, &target.endpoint.authority())
+        .header(codec::header::CONTENT_TYPE, PROTOBUF);
     request.body = body;
     let answer = target.connections.exchange(
         &target.endpoint,

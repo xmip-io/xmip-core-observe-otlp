@@ -320,8 +320,8 @@ fn an_export_is_posted_in_http_1_1_to_v1_metrics_as_protobuf() {
         ("POST", "/v1/metrics")
     );
     assert_eq!(
-        posted.header_value("content-type"),
-        Some("application/x-protobuf")
+        posted.header_value(codec::header::CONTENT_TYPE),
+        Some(codec::mime::X_PROTOBUF)
     );
     assert_eq!(read(&posted.body).2.len(), observe::FIGURES.len());
     assert_eq!((tally.offered, tally.sent, tally.failed), (1, 1, 0));
