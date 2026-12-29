@@ -18,13 +18,14 @@
 use std::fmt;
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
+use std::thread;
 use std::time::Duration;
 
 use net::Endpoint;
 use net::http::Request;
 use observe::Snapshot;
 use transport_http::endpoint::{Connections, Offer};
+use xcore::ending::Ends;
 use xcore::{Clock, Failure};
 
 use crate::metrics::write_request;
@@ -100,7 +101,10 @@ impl Outbox {
 #[derive(Debug)]
 pub struct Exporter {
     outbox: Arc<Outbox>,
-    sender: Option<JoinHandle<()>>,
+    sender: Option<Ends<()>>,
+    /// How long a close waits, whole: two exports, the one being sent and
+    /// the one waiting, at a timeout each.
+    closes_within: Duration,
 }
 
 impl Exporter {
@@ -131,13 +135,13 @@ impl Exporter {
             connections: Connections::new().timed_by(clock),
         };
         let shared = Arc::clone(&outbox);
-        let sender = std::thread::Builder::new()
-            .name("xmip-observe-otlp".to_string())
-            .spawn(move || send_until_closed(&shared, &target))
+        let named = thread::Builder::new().name("xmip-observe-otlp".to_string());
+        let sender = Ends::spawn(named, move || send_until_closed(&shared, &target))
             .map_err(|failure| format!("starting the OTLP sender: {failure}"))?;
         Ok(Self {
             outbox,
             sender: Some(sender),
+            closes_within: otlp.timeout.saturating_mul(2),
         })
     }
 
@@ -164,15 +168,20 @@ impl Exporter {
     }
 
     /// Stop the sender once the export it is sending, and one waiting, are
-    /// done, and say what became of them all. Waits at most two timeouts.
+    /// done, and say what became of them all. Waits two timeouts at most,
+    /// whatever the collector does: the timeout bounds each read of an
+    /// answer, and one that comes a byte at a time never fails a read.
     ///
     /// # Errors
-    /// Where the sender panicked: its panic, for the closer to say, never
-    /// dropped unread.
-    pub fn close(mut self) -> std::thread::Result<Tally> {
+    /// Where the sender had not ended by then, left to end alone, or
+    /// panicked, its panic told.
+    pub fn close(mut self) -> Result<Tally, String> {
         self.signal_closed();
         if let Some(sender) = self.sender.take() {
-            sender.join()?;
+            sender.stopped_within(
+                self.closes_within,
+                "the OTLP sender, an export of it still being sent,",
+            )?;
         }
         Ok(mem::take(&mut self.outbox.lock().tally))
     }

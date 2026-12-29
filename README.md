@@ -60,7 +60,8 @@ time; one offered while another waits replaces it, the newer being the
 truer, and the replaced one is counted. `Exporter::tally` says what
 became of them — sent, superseded, failed, and the points a collector
 rejected in a partial success, with the last reason — and `close` stops
-the sender once what it holds is done. A collector that is slow or gone
+the sender once what it holds is done, within two timeouts however slowly
+the collector answers. A collector that is slow or gone
 costs the node nothing but the exports it never receives.
 
 ## Cost

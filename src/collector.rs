@@ -431,6 +431,35 @@ fn an_offer_never_waits_for_a_collector_that_does_not_answer() {
     drop(listener);
 }
 
+/// A collector that answers a byte at a time, each well within the timeout
+/// that bounds a read, and never to an end: a close waits its bound, says
+/// so, and leaves the sender.
+#[test]
+fn a_close_does_not_wait_on_a_collector_that_never_finishes_its_answer() {
+    let (listener, address) = loopback();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let trickling = std::thread::spawn(move || {
+        use std::io::Write as _;
+        let (mut stream, _) = listener.accept().expect("accepted");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nx-slow: ")
+            .expect("written");
+        while released.recv_timeout(Duration::from_millis(5)).is_err() {
+            stream.write_all(b"a").expect("the sender still reads");
+        }
+    });
+    let slow = Otlp {
+        timeout: Duration::from_millis(100),
+        ..otlp(format!("http://{address}"), false)
+    };
+    let exporter = Exporter::start(slow, &system()).expect("start");
+    exporter.offer(Arc::new(snapshot(1)));
+    let refused = exporter.close().expect_err("the answer never ends");
+    assert!(refused.contains("had not ended"), "{refused}");
+    release.send(()).expect("the collector still trickles");
+    trickling.join().expect("collector");
+}
+
 /// The costs of an export, run on purpose in release:
 /// `cargo test --release -- --ignored --nocapture cost`. What the node's
 /// thread pays per change (an offer), what the sender pays to write a
